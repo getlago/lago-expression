@@ -29,6 +29,18 @@ impl Expression {
 
         Ok(evaluated_expr)
     }
+
+    /// Evaluates the expression for use as text. A string property is kept as written: going
+    /// through a number would turn an identifier such as "007" into "7".
+    fn evaluate_to_string(&self, event: &Event) -> EvaluationResult<String> {
+        if let Expression::EventAttribute(EventAttribute::Properties(name)) = self {
+            if let Some(PropertyValue::String(s)) = event.properties.get(name) {
+                return Ok(s.clone());
+            }
+        }
+
+        self.evaluate(event).map(|v| v.to_string())
+    }
 }
 
 impl ExpressionValue {
@@ -98,7 +110,7 @@ impl Function {
             Function::Concat(args) => {
                 let evaluated_args = args
                     .iter()
-                    .map(|e| e.evaluate(event).map(|v| v.to_string()))
+                    .map(|e| e.evaluate_to_string(event))
                     .collect::<EvaluationResult<Vec<String>>>()?;
 
                 Ok(ExpressionValue::String(evaluated_args.concat()))
@@ -279,6 +291,36 @@ mod tests {
             ..Default::default()
         };
         evaluate_and_compare(expr, &event, ExpressionValue::String("foo".into()));
+    }
+
+    #[test]
+    fn test_evaluate_concat_keeps_string_properties_as_written() {
+        for value in ["007", "0000123", "1e5", "1_000", "+42", "1.50", "foo"] {
+            let expr = Expression::Function(Function::Concat(vec![
+                Expression::EventAttribute(EventAttribute::Properties("bar".into())),
+                Expression::String("-x".into()),
+            ]));
+            let properties = vec![("bar".into(), value.into())].into_iter().collect();
+            let event = Event {
+                properties,
+                ..Default::default()
+            };
+            evaluate_and_compare(expr, &event, ExpressionValue::String(format!("{value}-x")));
+        }
+    }
+
+    #[test]
+    fn test_evaluate_concat_number_property() {
+        let expr = Expression::Function(Function::Concat(vec![
+            Expression::EventAttribute(EventAttribute::Properties("bar".into())),
+            Expression::String("-x".into()),
+        ]));
+        let properties = vec![("bar".into(), 7.into())].into_iter().collect();
+        let event = Event {
+            properties,
+            ..Default::default()
+        };
+        evaluate_and_compare(expr, &event, ExpressionValue::String("7-x".into()));
     }
 
     #[test]
